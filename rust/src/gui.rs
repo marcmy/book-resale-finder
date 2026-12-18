@@ -15,7 +15,7 @@ use eframe::egui::{self, Button, ComboBox, DragValue, RichText, ThemePreference}
 use std::{
     ffi::OsStr,
     os::windows::ffi::OsStrExt,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
