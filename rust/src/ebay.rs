@@ -772,7 +772,13 @@ mod tests {
                     String::from_utf8(body_bytes).unwrap()
                 ));
                 let body = body.to_string();
-                write!(socket, "HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                let response = format!(
+                    "HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).unwrap();
+                // Deliver a complete response before the test server drops its socket.
+                socket.shutdown(std::net::Shutdown::Write).unwrap();
             }
             requests
         });
@@ -1026,10 +1032,8 @@ mod tests {
             original: "test identifier".to_owned(),
             ..Identifier::default()
         };
-        assert!(matches!(
-            client.find(&id, false, false),
-            Err(LookupError::Quota(_))
-        ));
+        let result = client.find(&id, false, false);
+        assert!(matches!(result, Err(LookupError::Quota(_))), "{result:?}");
         assert_eq!(client.counts().search, 1);
         server.join().unwrap();
     }
