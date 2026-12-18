@@ -1,5 +1,8 @@
 use crate::files::{export, normalize_identifier, read_asins};
-use crate::model::{Config, Identifier, Lookup, LookupError, Offer, Progress, Quota, ResultRow, ScanOptions, Summary};
+use crate::model::{
+    Config, Identifier, Lookup, LookupError, Offer, Progress, Quota, ResultRow, ScanOptions,
+    Summary,
+};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -42,9 +45,14 @@ fn get_quota(client: &(impl Lookup + Sync), warnings: &mut Vec<String>) -> Resul
 }
 
 fn reconcile_quota(start: Quota, end: Quota, calls: u64) -> Quota {
-    let Some(remaining) = start.remaining else { return end; };
+    let Some(remaining) = start.remaining else {
+        return end;
+    };
     let locally_expected = remaining.saturating_sub(calls);
-    if end.remaining.is_some_and(|actual| actual <= locally_expected) {
+    if end
+        .remaining
+        .is_some_and(|actual| actual <= locally_expected)
+    {
         return end;
     }
     Quota {
@@ -52,7 +60,11 @@ fn reconcile_quota(start: Quota, end: Quota, calls: u64) -> Quota {
         used: start.used.map(|used| used.saturating_add(calls)),
         remaining: Some(locally_expected),
         reset_at: end.reset_at.or(start.reset_at),
-        resource: if end.resource.is_empty() { start.resource } else { end.resource },
+        resource: if end.resource.is_empty() {
+            start.resource
+        } else {
+            end.resource
+        },
         estimated: true,
     }
 }
@@ -78,7 +90,10 @@ pub fn scan(
         let next = groups.len();
         let i = *group_for.entry(key).or_insert(next);
         if i == next {
-            groups.push(Group { id, indices: vec![index] });
+            groups.push(Group {
+                id,
+                indices: vec![index],
+            });
         } else {
             groups[i].indices.push(index);
         }
@@ -106,35 +121,44 @@ pub fn scan(
             scope.spawn(|| {
                 while !cancelled() && !stopped.load(Ordering::Acquire) {
                     let i = next_group.fetch_add(1, Ordering::Relaxed);
-                    let Some(group) = groups.get(i) else { break; };
+                    let Some(group) = groups.get(i) else {
+                        break;
+                    };
                     // Other workers can stop scheduling after we claim our index.
                     if cancelled() || stopped.load(Ordering::Acquire) {
                         break;
                     }
-                    let outcome = match client.find(&group.id, opts.include_shipping, opts.retry_unmatched) {
-                        Ok(Some(offer)) => Outcome::Match(offer),
-                        Ok(None) => Outcome::NoMatch,
-                        Err(LookupError::Other(_)) => Outcome::Failed,
-                        Err(LookupError::Cancelled) => {
-                            client_cancelled.store(true, Ordering::Release);
-                            stopped.store(true, Ordering::Release);
-                            break;
-                        }
-                        Err(LookupError::Quota(reason)) => {
-                            stopped.store(true, Ordering::Release);
-                            let mut state = state.lock().expect("scan state");
-                            state.quota_stop.get_or_insert(reason);
-                            break;
-                        }
-                    };
+                    let outcome =
+                        match client.find(&group.id, opts.include_shipping, opts.retry_unmatched) {
+                            Ok(Some(offer)) => Outcome::Match(offer),
+                            Ok(None) => Outcome::NoMatch,
+                            Err(LookupError::Other(_)) => Outcome::Failed,
+                            Err(LookupError::Cancelled) => {
+                                client_cancelled.store(true, Ordering::Release);
+                                stopped.store(true, Ordering::Release);
+                                break;
+                            }
+                            Err(LookupError::Quota(reason)) => {
+                                stopped.store(true, Ordering::Release);
+                                let mut state = state.lock().expect("scan state");
+                                state.quota_stop.get_or_insert(reason);
+                                break;
+                            }
+                        };
 
                     let mut state = state.lock().expect("scan state");
                     let n = group.indices.len();
                     state.completed += n;
                     let status = match &outcome {
-                        Outcome::Match(_) => { state.found += n; "Found listing" },
+                        Outcome::Match(_) => {
+                            state.found += n;
+                            "Found listing"
+                        }
                         Outcome::NoMatch => "No match",
-                        Outcome::Failed => { state.failed += n; "Lookup failed" },
+                        Outcome::Failed => {
+                            state.failed += n;
+                            "Lookup failed"
+                        }
                     };
                     state.outcomes[i] = Some(outcome);
                     // Serialize callbacks with the count so GUI updates stay monotonic.
@@ -162,7 +186,10 @@ pub fn scan(
     if quota.estimated {
         warnings.push("eBay quota reporting had not caught up; the remaining Browse quota was adjusted locally.".into());
     }
-    let mut rows: Vec<_> = originals.into_iter().map(|asin| ResultRow { asin, offer: None }).collect();
+    let mut rows: Vec<_> = originals
+        .into_iter()
+        .map(|asin| ResultRow { asin, offer: None })
+        .collect();
     let mut no_match = 0;
     let mut skipped = 0;
     for (group, outcome) in groups.iter().zip(state.outcomes.iter_mut()) {
@@ -173,7 +200,7 @@ pub fn scan(
                 }
             }
             Some(Outcome::NoMatch) => no_match += group.indices.len(),
-            Some(Outcome::Failed) => {},
+            Some(Outcome::Failed) => {}
             None => skipped += group.indices.len(),
         }
     }
@@ -184,7 +211,12 @@ pub fn scan(
     if cancelled() {
         return Err(LookupError::Cancelled.into());
     }
-    let output_files = export(&rows, &opts.output_dir, &config.output_prefix, opts.output_format)?;
+    let output_files = export(
+        &rows,
+        &opts.output_dir,
+        &config.output_prefix,
+        opts.output_format,
+    )?;
     if cancelled() {
         for path in &output_files {
             let _ = std::fs::remove_file(path);
@@ -221,23 +253,36 @@ mod tests {
     impl Lookup for Fake {
         fn quota(&self) -> Result<Quota, LookupError> {
             Ok(Quota {
-                limit: Some(5000), used: Some(100), remaining: Some(4900),
+                limit: Some(5000),
+                used: Some(100),
+                remaining: Some(4900),
                 resource: "buy.browse".into(),
                 ..Quota::default()
             })
         }
         fn set_budget(&self, _: &Quota, _: u64) {}
         fn counts(&self) -> Counts {
-            Counts { search: self.calls.lock().unwrap().len() as u64, detail: 0 }
+            Counts {
+                search: self.calls.lock().unwrap().len() as u64,
+                detail: 0,
+            }
         }
-        fn find(&self, id: &Identifier, _: bool, retry_unmatched: bool) -> Result<Option<Offer>, LookupError> {
+        fn find(
+            &self,
+            id: &Identifier,
+            _: bool,
+            retry_unmatched: bool,
+        ) -> Result<Option<Offer>, LookupError> {
             let mut calls = self.calls.lock().unwrap();
             if calls.len() >= self.requests_until_stop {
                 return Err(LookupError::Quota("Browse quota reserve reached".into()));
             }
             calls.push((id.primary().into(), retry_unmatched));
-            Ok(Some(Offer { title: format!("Title {}", id.primary()), best_price: 10.0,
-                condition: "Good".into(), listing_url: "https://www.ebay.com/itm/1".into(),
+            Ok(Some(Offer {
+                title: format!("Title {}", id.primary()),
+                best_price: 10.0,
+                condition: "Good".into(),
+                listing_url: "https://www.ebay.com/itm/1".into(),
                 ..Offer::default()
             }))
         }
@@ -248,10 +293,20 @@ mod tests {
         let opts = ScanOptions {
             input_file: dir.path().join("masterlist.csv"),
             output_dir: dir.path().join("outputs"),
-            include_shipping: false, retry_unmatched: true, output_format: OutputFormat::Both, quota_reserve: 100,
+            include_shipping: false,
+            retry_unmatched: true,
+            output_format: OutputFormat::Both,
+            quota_reserve: 100,
         };
-        fs::write(&opts.input_file, "ASIN\n0306406152\nB000HCWBCG\n9780306406157\n").unwrap();
-        let fake = Fake { calls: Mutex::new(Vec::new()), requests_until_stop };
+        fs::write(
+            &opts.input_file,
+            "ASIN\n0306406152\nB000HCWBCG\n9780306406157\n",
+        )
+        .unwrap();
+        let fake = Fake {
+            calls: Mutex::new(Vec::new()),
+            requests_until_stop,
+        };
         (dir, opts, fake)
     }
 
@@ -260,14 +315,28 @@ mod tests {
         let (_dir, opts, fake) = setup(10);
         let cancel = AtomicBool::new(false);
         let progress = Mutex::new(Vec::new());
-        let summary = scan(&Config::default(), &opts, &fake, &cancel, |p| progress.lock().unwrap().push(p.completed)).unwrap();
-        assert_eq!((summary.total_identifiers, summary.unique_identifiers, summary.found), (3, 2, 3));
+        let summary = scan(&Config::default(), &opts, &fake, &cancel, |p| {
+            progress.lock().unwrap().push(p.completed)
+        })
+        .unwrap();
+        assert_eq!(
+            (
+                summary.total_identifiers,
+                summary.unique_identifiers,
+                summary.found
+            ),
+            (3, 2, 3)
+        );
         assert_eq!(summary.output_files.len(), 2);
         assert_eq!(summary.quota.remaining, Some(4898));
         assert!(summary.quota.estimated);
         assert!(fake.calls.lock().unwrap().iter().all(|(_, retry)| *retry));
         let csv = fs::read_to_string(&summary.output_files[0]).unwrap();
-        let ids: Vec<_> = csv.lines().skip(1).map(|row| row.split(',').next().unwrap()).collect();
+        let ids: Vec<_> = csv
+            .lines()
+            .skip(1)
+            .map(|row| row.split(',').next().unwrap())
+            .collect();
         assert_eq!(ids, ["0306406152", "B000HCWBCG", "9780306406157"]);
         let points = progress.into_inner().unwrap();
         assert_eq!(points.last(), Some(&3));
@@ -277,21 +346,43 @@ mod tests {
     #[test]
     fn quota_stop_exports_matched_duplicates_and_blank_skipped_rows() {
         let (_dir, opts, fake) = setup(1);
-        let config = Config { max_workers: 1, ..Config::default() };
+        let config = Config {
+            max_workers: 1,
+            ..Config::default()
+        };
         let summary = scan(&config, &opts, &fake, &AtomicBool::new(false), |_| {}).unwrap();
         assert!(summary.stopped_for_quota);
         assert_eq!((summary.found, summary.skipped), (2, 1));
-        assert_eq!(fs::read_to_string(&summary.output_files[0]).unwrap().lines().nth(2), Some("B000HCWBCG,,,,"));
+        assert_eq!(
+            fs::read_to_string(&summary.output_files[0])
+                .unwrap()
+                .lines()
+                .nth(2),
+            Some("B000HCWBCG,,,,")
+        );
     }
 
     #[test]
     fn explicit_cancellation_produces_no_partial_export() {
         let (_dir, opts, fake) = setup(10);
         let cancel = AtomicBool::new(false);
-        let error = scan(&Config { max_workers: 1, ..Config::default() }, &opts, &fake, &cancel, |_| {
-            cancel.store(true, Ordering::Release);
-        }).unwrap_err();
-        assert!(matches!(error.downcast_ref::<LookupError>(), Some(LookupError::Cancelled)));
+        let error = scan(
+            &Config {
+                max_workers: 1,
+                ..Config::default()
+            },
+            &opts,
+            &fake,
+            &cancel,
+            |_| {
+                cancel.store(true, Ordering::Release);
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LookupError>(),
+            Some(LookupError::Cancelled)
+        ));
         assert!(!opts.output_dir.exists());
     }
 }
