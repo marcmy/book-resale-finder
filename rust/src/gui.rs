@@ -79,6 +79,26 @@ struct CredentialDialog {
     secret: String,
     message: String,
     start_after_save: bool,
+    credentials_available: bool,
+}
+
+impl CredentialDialog {
+    fn status(&self) -> &str {
+        if !self.message.is_empty() {
+            &self.message
+        } else if self.credentials_available {
+            "eBay credentials are available. The fields below are only for replacements."
+        } else {
+            "No eBay credentials found."
+        }
+    }
+
+    fn mark_saved(&mut self) {
+        self.id.clear();
+        self.secret.clear();
+        self.credentials_available = true;
+        self.message = "Saved in Windows Credential Manager.".to_owned();
+    }
 }
 
 struct Finder {
@@ -516,34 +536,57 @@ impl Finder {
         let Some(dialog) = self.dialog.as_mut() else {
             return;
         };
+        let id_field = egui::Id::new("finder-ebay-client-id");
+        let secret_field = egui::Id::new("finder-ebay-client-secret");
+        let forget_fields = || {
+            for field in [id_field, secret_field] {
+                if let Some(mut state) = egui::TextEdit::load_state(ctx, field) {
+                    state.clear_undoer();
+                    egui::TextEdit::store_state(ctx, field, state);
+                }
+            }
+        };
         let mut save = false;
         let mut cancel = false;
         let response = egui::Modal::new(egui::Id::new("ebay-credentials")).show(ctx, |ui| {
             ui.set_min_width(340.0);
             ui.heading("eBay credentials");
-            ui.label("Enter the production key pair from the eBay Developer Program.");
-            ui.label("Keys are stored in Windows Credential Manager.");
+            ui.label(RichText::new(dialog.status()).strong());
+            ui.weak("Existing keys are hidden and are only validated when a scan runs.");
+            ui.add_space(6.0);
             ui.label("Client ID (App ID)");
-            ui.add(
-                egui::TextEdit::singleline(&mut dialog.id)
-                    .password(true)
-                    .desired_width(320.0),
-            );
+            let id_changed = ui
+                .add(
+                    egui::TextEdit::singleline(&mut dialog.id)
+                        .id(id_field)
+                        .password(true)
+                        .desired_width(320.0),
+                )
+                .changed();
             ui.label("Client secret (Cert ID)");
-            ui.add(
-                egui::TextEdit::singleline(&mut dialog.secret)
-                    .password(true)
-                    .desired_width(320.0),
-            );
-            if !dialog.message.is_empty() {
-                ui.label(&dialog.message);
+            let secret_changed = ui
+                .add(
+                    egui::TextEdit::singleline(&mut dialog.secret)
+                        .id(secret_field)
+                        .password(true)
+                        .desired_width(320.0),
+                )
+                .changed();
+            if id_changed || secret_changed {
+                dialog.message.clear();
             }
             ui.horizontal(|ui| {
                 let complete = !dialog.id.trim().is_empty() && !dialog.secret.trim().is_empty();
-                save = ui
-                    .add_enabled(complete, Button::new("Save credentials"))
+                let save_label = if dialog.start_after_save {
+                    "Save and start scan"
+                } else {
+                    "Save credentials"
+                };
+                save = ui.add_enabled(complete, Button::new(save_label)).clicked();
+                let has_edits = !dialog.id.is_empty() || !dialog.secret.is_empty();
+                cancel = ui
+                    .button(if has_edits { "Cancel" } else { "Close" })
                     .clicked();
-                cancel = ui.button("Cancel").clicked();
             });
         });
         if save {
@@ -553,16 +596,21 @@ impl Finder {
             };
             let start = dialog.start_after_save;
             if save_credentials(&credentials).is_ok() {
-                self.dialog = None;
-                self.status = "eBay credentials updated.".to_owned();
+                forget_fields();
                 if start {
+                    self.dialog = None;
                     self.start(ctx, credentials);
+                } else {
+                    dialog.mark_saved();
+                    ctx.request_repaint();
                 }
             } else {
                 dialog.message =
                     "Could not save the keys in Windows Credential Manager.".to_owned();
+                ctx.request_repaint();
             }
         } else if cancel || response.should_close() {
+            forget_fields();
             self.dialog = None;
         }
     }
@@ -739,7 +787,10 @@ impl Finder {
                 .add_enabled(self.scan.is_none(), Button::new("Credentials…"))
                 .clicked()
             {
-                self.dialog = Some(CredentialDialog::default());
+                self.dialog = Some(CredentialDialog {
+                    credentials_available: load_credentials().is_some(),
+                    ..Default::default()
+                });
             }
         });
     }
@@ -1077,6 +1128,48 @@ mod tests {
         let start = visible_text(&output, screen, |text| text == "Start scan").unwrap();
         assert!(start.top() > hint.bottom());
         assert!(start.top() - hint.bottom() < 55.0);
+    }
+
+    #[test]
+    fn credential_dialog_distinguishes_missing_keys_from_blank_fields() {
+        let ctx = egui::Context::default();
+        let mut app = Finder::new(&ctx, true);
+        app.dialog = Some(CredentialDialog::default());
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, WINDOW_SIZE.into());
+        let mut render = || {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| app.render(ctx),
+            )
+        };
+        render();
+        assert!(
+            visible_text(&render(), screen, |text| {
+                text == "No eBay credentials found."
+            })
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn save_confirmation_clears_entries_and_explains_reopening() {
+        let mut dialog = CredentialDialog {
+            id: "fixture-id".to_owned(),
+            secret: "fixture-secret".to_owned(),
+            ..Default::default()
+        };
+        dialog.mark_saved();
+        assert_eq!(dialog.status(), "Saved in Windows Credential Manager.");
+        assert!(dialog.id.is_empty() && dialog.secret.is_empty());
+        let reopened = CredentialDialog {
+            credentials_available: true,
+            ..Default::default()
+        };
+        assert!(reopened.status().contains("only for replacements"));
+        assert!(reopened.id.is_empty() && reopened.secret.is_empty());
     }
 
     #[test]
