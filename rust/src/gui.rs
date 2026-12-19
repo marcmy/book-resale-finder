@@ -40,8 +40,8 @@ pub fn run_smoke() -> Result<()> {
 fn run_inner(smoke: bool) -> Result<()> {
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([760.0, 760.0])
-            .with_min_inner_size([700.0, 620.0]),
+            .with_inner_size([760.0, 650.0])
+            .with_min_inner_size([700.0, 460.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -336,10 +336,12 @@ impl Finder {
         let mut changed = false;
         ui.add_enabled_ui(self.scan.is_none(), |ui| {
             ui.horizontal(|ui| {
-                ui.label("Input CSV");
-                let width = (ui.available_width() - 80.0).max(80.0);
-                changed |= ui.add(egui::TextEdit::singleline(&mut self.input).desired_width(width)).changed();
-                if ui.button("Browse…").clicked()
+                ui.label(RichText::new("Input CSV").strong());
+                let width = (ui.available_width() - 86.0 - ui.spacing().item_spacing.x).max(80.0);
+                changed |= ui
+                    .add_sized([width, 28.0], egui::TextEdit::singleline(&mut self.input))
+                    .changed();
+                if ui.add_sized([86.0, 28.0], Button::new("Browse…")).clicked()
                     && let Some(path) = rfd::FileDialog::new().add_filter("CSV files", &["csv"]).pick_file()
                 {
                     self.input = path.to_string_lossy().into_owned();
@@ -372,7 +374,9 @@ impl Finder {
         if changed {
             self.changed_preferences(ui.ctx(), true);
         }
-        ui.label(RichText::new(&self.estimate_text).small());
+        ui.add_space(3.0);
+        ui.separator();
+        ui.label(&self.estimate_text);
     }
 
     fn scan_ui(&mut self, ui: &mut egui::Ui) {
@@ -403,28 +407,13 @@ impl Finder {
                 }
             })
             .unwrap_or_else(|| "—".to_owned());
-        ui.columns(2, |cols| {
-            stat(
-                &mut cols[0],
-                "Processed",
-                if total > 0 {
-                    format!("{done} / {total}")
-                } else {
-                    "—".to_owned()
-                },
-            );
-            stat(&mut cols[0], "Search calls", search_calls.to_string());
-            stat(&mut cols[1], "Matches", found.to_string());
-            stat(&mut cols[1], "Browse quota remaining", quota);
-        });
         let fraction = if total > 0 {
             done as f32 / total as f32
         } else {
             0.0
         };
-        ui.add(egui::ProgressBar::new(fraction.clamp(0.0, 1.0)).show_percentage());
         ui.horizontal_wrapped(|ui| {
-            ui.label(&self.status);
+            ui.label(RichText::new(&self.status).strong());
             let elapsed = self
                 .scan
                 .as_ref()
@@ -434,9 +423,29 @@ impl Finder {
                 ui.separator();
                 ui.label(
                     RichText::new(format!("Elapsed {:02}:{:02}", seconds / 60, seconds % 60))
-                        .small(),
+                        .weak(),
                 );
             }
+        });
+        ui.add(
+            egui::ProgressBar::new(fraction.clamp(0.0, 1.0))
+                .desired_height(14.0)
+                .show_percentage(),
+        );
+        ui.add_space(2.0);
+        ui.columns(4, |cols| {
+            stat(
+                &mut cols[0],
+                "Processed",
+                if total > 0 {
+                    format!("{done} / {total}")
+                } else {
+                    "—".to_owned()
+                },
+            );
+            stat(&mut cols[1], "Matches", found.to_string());
+            stat(&mut cols[2], "Search calls", search_calls.to_string());
+            stat(&mut cols[3], "Browse quota remaining", quota);
         });
     }
 
@@ -529,6 +538,78 @@ impl Finder {
         }
     }
 
+    fn controls_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            let active = self.scan.is_some();
+            let caption = if self.summary.is_some() {
+                "Run again"
+            } else {
+                "Start scan"
+            };
+            let can_start = !active && !self.input.trim().is_empty();
+            if ui
+                .add_enabled(
+                    can_start,
+                    Button::new(RichText::new(caption).strong().color(if can_start {
+                        egui::Color32::WHITE
+                    } else {
+                        ui.visuals().text_color()
+                    }))
+                    .fill(if can_start {
+                        egui::Color32::from_rgb(20, 108, 66)
+                    } else {
+                        ui.visuals().widgets.inactive.bg_fill
+                    })
+                    .min_size(egui::vec2(145.0, 36.0)),
+                )
+                .clicked()
+            {
+                self.start_or_prompt(ui.ctx());
+            }
+            let cancelling = self
+                .scan
+                .as_ref()
+                .is_some_and(|job| job.cancel.load(Ordering::Relaxed));
+            if ui
+                .add_enabled(active && !cancelling, Button::new("Cancel"))
+                .clicked()
+            {
+                self.cancel_scan(false);
+            }
+            let result_files = self
+                .summary
+                .as_ref()
+                .map(|s| s.output_files.clone())
+                .unwrap_or_default();
+            if let [path] = result_files.as_slice() {
+                if ui.button("Open result").clicked() {
+                    self.open_result(path);
+                }
+            } else if !result_files.is_empty() {
+                ui.menu_button("Open result…", |ui| {
+                    for path in &result_files {
+                        let label = path
+                            .extension()
+                            .and_then(OsStr::to_str)
+                            .map(str::to_uppercase)
+                            .unwrap_or_else(|| "Result".to_owned());
+                        if ui.button(label).clicked() {
+                            self.open_result(path);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            let output_dir = resolve_path(&self.config.output_dir);
+            if ui
+                .add_enabled(output_dir.is_dir(), Button::new("Open output folder"))
+                .clicked()
+            {
+                self.open_result(&output_dir);
+            }
+        });
+    }
+
     fn open_result(&mut self, path: &Path) {
         if let Err(error) = open_path(path) {
             self.status = format!("Could not open result: {error}");
@@ -590,94 +671,72 @@ impl eframe::App for Finder {
                 }
             });
         });
-        egui::TopBottomPanel::bottom("controls").show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let active = self.scan.is_some();
-                let caption = if self.summary.is_some() {
-                    "Run again"
-                } else {
-                    "Start scan"
-                };
-                if ui
-                    .add_enabled(
-                        !active && !self.input.trim().is_empty(),
-                        Button::new(caption),
-                    )
-                    .clicked()
-                {
-                    self.start_or_prompt(ctx);
-                }
-                let cancelling = self
-                    .scan
-                    .as_ref()
-                    .is_some_and(|job| job.cancel.load(Ordering::Relaxed));
-                if ui
-                    .add_enabled(active && !cancelling, Button::new("Cancel"))
-                    .clicked()
-                {
-                    self.cancel_scan(false);
-                }
-                let result_files = self
-                    .summary
-                    .as_ref()
-                    .map(|s| s.output_files.clone())
-                    .unwrap_or_default();
-                if let [path] = result_files.as_slice() {
-                    if ui.button("Open result").clicked() {
-                        self.open_result(path);
-                    }
-                } else if !result_files.is_empty() {
-                    ui.menu_button("Open result…", |ui| {
-                        for path in &result_files {
-                            let label = path
-                                .extension()
-                                .and_then(OsStr::to_str)
-                                .map(str::to_uppercase)
-                                .unwrap_or_else(|| "Result".to_owned());
-                            if ui.button(label).clicked() {
-                                self.open_result(path);
-                                ui.close();
-                            }
-                        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(egui::Margin::same(14)))
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        section(ui, "INPUT AND API USAGE", |ui| self.input_ui(ui));
+                        ui.add_space(8.0);
+                        section(ui, "SCAN", |ui| {
+                            self.scan_ui(ui);
+                            ui.add_space(2.0);
+                            inset(ui, |ui| {
+                                ui.label(RichText::new("Results").strong());
+                                self.summary_ui(ui);
+                            });
+                            ui.add_space(2.0);
+                            self.controls_ui(ui);
+                        });
+                        ui.add_space(2.0);
+                        ui.weak(concat!("Version ", env!("CARGO_PKG_VERSION")));
                     });
-                }
-                let output_dir = resolve_path(&self.config.output_dir);
-                if ui
-                    .add_enabled(output_dir.is_dir(), Button::new("Open output folder"))
-                    .clicked()
-                {
-                    self.open_result(&output_dir);
-                }
-                ui.weak(concat!("Version ", env!("CARGO_PKG_VERSION")));
             });
-        });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.heading("Input and API usage");
-                    egui::Frame::group(ui.style()).show(ui, |ui| self.input_ui(ui));
-                    ui.add_space(8.0);
-                    ui.heading("Scan");
-                    self.scan_ui(ui);
-                    ui.add_space(8.0);
-                    ui.heading("Results");
-                    egui::Frame::group(ui.style()).show(ui, |ui| self.summary_ui(ui));
-                });
-        });
         self.credential_ui(ctx);
     }
 }
 
-fn stat(ui: &mut egui::Ui, label: &str, value: String) {
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(label);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(value).strong());
-            });
+fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
+    let fill = if ui.visuals().dark_mode {
+        egui::Color32::from_rgb(34, 37, 40)
+    } else {
+        egui::Color32::from_rgb(250, 251, 252)
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(10)
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.label(RichText::new(title).size(14.0).strong());
+            content(ui);
         });
+}
+
+fn inset(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    let fill = if ui.visuals().dark_mode {
+        egui::Color32::from_rgb(27, 30, 33)
+    } else {
+        egui::Color32::from_rgb(237, 241, 245)
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(6)
+        .inner_margin(egui::Margin::symmetric(9, 6))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 3.0;
+            content(ui);
+        });
+}
+
+fn stat(ui: &mut egui::Ui, label: &str, value: String) {
+    inset(ui, |ui| {
+        ui.label(label);
+        ui.label(RichText::new(value).size(17.0).strong());
     });
 }
 
