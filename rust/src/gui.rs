@@ -27,7 +27,8 @@ use std::{
 
 const APP_TITLE: &str = "Ebay Deal Finder";
 const TITLE_FONT: &str = "finder-title";
-const WINDOW_SIZE: [f32; 2] = [740.0, 560.0];
+// Leave room for a normal completed scan, including a wrapped output path.
+const WINDOW_SIZE: [f32; 2] = [740.0, 635.0];
 const MIN_WINDOW_SIZE: [f32; 2] = [620.0, 460.0];
 const ACTION_HEIGHT: f32 = 36.0;
 // Use the teal from the reference window trim for the filled controls.
@@ -1107,6 +1108,68 @@ mod tests {
         let scrolled = render(screen, vec![]);
         assert!(visible_text(&scrolled, screen, is_output_path).is_some());
         assert_eq!(before, actions(&scrolled));
+    }
+
+    #[test]
+    fn default_window_fits_a_completed_scan_with_a_wrapped_result_path() {
+        let ctx = egui::Context::default();
+        let mut app = Finder::new(&ctx, true);
+        app.status = "Scan complete.".into();
+        app.estimate_text = "20 rows, 20 unique listings to look up. Estimated search calls: 20–31. Maximum 31 shared Browse calls.".into();
+        app.summary = Some(Summary {
+            total_identifiers: 20,
+            found: 9,
+            no_match: 11,
+            elapsed_seconds: 7.0,
+            counts: book_resale_finder::model::Counts { search: 29, detail: 0 },
+            quota: book_resale_finder::model::Quota {
+                remaining: Some(4811),
+                estimated: true,
+                reset_at: Some("2026-12-19T08:00:00Z".into()),
+                ..Default::default()
+            },
+            warnings: vec!["eBay quota reporting had not caught up; the remaining Browse quota was adjusted locally.".into()],
+            output_files: vec![
+                format!(r"C:\Documents\{}\output\book_resale_results.csv", "Long project folder ".repeat(6)).into(),
+            ],
+            ..Default::default()
+        });
+
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, WINDOW_SIZE.into());
+        let mut render = |events| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            input
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(1.25);
+            ctx.run(input, |ctx| app.render(ctx))
+        };
+        render(vec![]);
+        let initial = render(vec![]);
+        let is_path = |text: &str| text.ends_with("book_resale_results.csv");
+        let path = visible_text(&initial, screen, is_path)
+            .expect("the whole result path should fit at the default height");
+        assert!(path.height() > 20.0, "the fixture path should wrap");
+        assert!(visible_text(&initial, screen, |text| text == "Run again").is_some());
+
+        render(vec![
+            egui::Event::PointerMoved(screen.center()),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -500.0),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        assert_eq!(
+            visible_text(&render(vec![]), screen, is_path),
+            Some(path),
+            "ordinary results should not need to scroll at startup size"
+        );
     }
 
     #[test]
