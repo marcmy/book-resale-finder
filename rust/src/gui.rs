@@ -1,4 +1,4 @@
-//! Native standalone Windows interface for the Rust preview.
+//! Native Windows interface for Ebay Deal Finder.
 use anyhow::{Context, Result};
 use book_resale_finder::{
     ebay::EbayClient,
@@ -11,7 +11,7 @@ use book_resale_finder::{
     },
 };
 use chrono::{DateTime, Local};
-use eframe::egui::{self, Button, ComboBox, DragValue, RichText, ThemePreference};
+use eframe::egui::{self, Button, Color32, ComboBox, DragValue, RichText, ThemePreference};
 use std::{
     ffi::OsStr,
     os::windows::ffi::OsStrExt,
@@ -26,6 +26,12 @@ use std::{
 };
 
 const APP_TITLE: &str = "Ebay Deal Finder";
+const TITLE_FONT: &str = "finder-title";
+const WINDOW_SIZE: [f32; 2] = [740.0, 560.0];
+const MIN_WINDOW_SIZE: [f32; 2] = [620.0, 460.0];
+const ACTION_HEIGHT: f32 = 36.0;
+// Use the teal from the reference window trim for the filled controls.
+const ACCENT: Color32 = Color32::from_rgb(0, 128, 135);
 
 pub fn run() -> Result<()> {
     run_inner(false)
@@ -43,8 +49,8 @@ fn run_inner(smoke: bool) -> Result<()> {
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(icon)
-            .with_inner_size([760.0, 650.0])
-            .with_min_inner_size([700.0, 460.0]),
+            .with_inner_size(WINDOW_SIZE)
+            .with_min_inner_size(MIN_WINDOW_SIZE),
         ..Default::default()
     };
     eframe::run_native(
@@ -111,6 +117,9 @@ impl Finder {
             let prefs = load_preferences(&config);
             (config, prefs)
         };
+        set_title_font(ctx);
+        ctx.set_visuals_of(egui::Theme::Dark, palette(true).visuals(true));
+        ctx.set_visuals_of(egui::Theme::Light, palette(false).visuals(false));
         ctx.set_theme(theme_preference(&preferences.theme));
         Self {
             input: if preferences.input_file.as_os_str().is_empty() {
@@ -339,10 +348,14 @@ impl Finder {
         let mut changed = false;
         ui.add_enabled_ui(self.scan.is_none(), |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Input CSV").strong());
                 let width = (ui.available_width() - 86.0 - ui.spacing().item_spacing.x).max(80.0);
                 changed |= ui
-                    .add_sized([width, 28.0], egui::TextEdit::singleline(&mut self.input))
+                    .add_sized(
+                        [width, 28.0],
+                        egui::TextEdit::singleline(&mut self.input)
+                            .hint_text("Choose an input CSV…"),
+                    )
+                    .on_hover_text("Input CSV")
                     .changed();
                 if ui.add_sized([86.0, 28.0], Button::new("Browse…")).clicked()
                     && let Some(path) = rfd::FileDialog::new().add_filter("CSV files", &["csv"]).pick_file()
@@ -351,11 +364,18 @@ impl Finder {
                     changed = true;
                 }
             });
-            changed |= ui.checkbox(&mut self.preferences.retry_unmatched,
-                "Retry unmatched ISBNs with a broader search (recommended)").changed();
-            changed |= ui.checkbox(&mut self.preferences.include_shipping,
-                "Include shipping when choosing the best price").on_hover_text(
-                "Extra item-detail calls are only made when a search result omits shipping. Both call types share the same eBay Browse quota.").changed();
+            changed |= accent_checkbox(
+                ui,
+                &mut self.preferences.retry_unmatched,
+                "Retry unmatched ISBNs with a broader search (recommended)",
+            ).changed();
+            changed |= accent_checkbox(
+                ui,
+                &mut self.preferences.include_shipping,
+                "Include shipping when choosing the best price",
+            ).on_hover_text(
+                "Extra item-detail calls are only made when a search result omits shipping. Both call types share the same eBay Browse quota."
+            ).changed();
             ui.horizontal_wrapped(|ui| {
                 ui.label("Output");
                 ComboBox::from_id_salt("output-format")
@@ -417,6 +437,9 @@ impl Finder {
         };
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(&self.status).strong());
+            if total > 0 {
+                ui.label(format!("{:.0}%", fraction.clamp(0.0, 1.0) * 100.0));
+            }
             let elapsed = self
                 .scan
                 .as_ref()
@@ -432,8 +455,8 @@ impl Finder {
         });
         ui.add(
             egui::ProgressBar::new(fraction.clamp(0.0, 1.0))
-                .desired_height(14.0)
-                .show_percentage(),
+                .desired_height(12.0)
+                .fill(ACCENT),
         );
         ui.add_space(2.0);
         ui.columns(4, |cols| {
@@ -478,10 +501,13 @@ impl Finder {
             ui.label(warning);
         }
         for path in &summary.output_files {
-            ui.label(
-                RichText::new(path.display().to_string())
-                    .monospace()
-                    .small(),
+            // Use the normal body size and wrap even long file paths at narrow widths.
+            ui.add(
+                egui::Label::new(
+                    RichText::new(path.display().to_string())
+                        .color(palette(ui.visuals().dark_mode).accent_text),
+                )
+                .wrap(),
             );
         }
     }
@@ -559,11 +585,11 @@ impl Finder {
                         ui.visuals().text_color()
                     }))
                     .fill(if can_start {
-                        egui::Color32::from_rgb(20, 108, 66)
+                        ACCENT
                     } else {
                         ui.visuals().widgets.inactive.bg_fill
                     })
-                    .min_size(egui::vec2(145.0, 36.0)),
+                    .min_size(egui::vec2(145.0, ACTION_HEIGHT)),
                 )
                 .clicked()
             {
@@ -642,70 +668,204 @@ impl eframe::App for Finder {
         }
         self.tick_estimates(ctx);
         self.tick_scan(ctx);
-        egui::TopBottomPanel::top("heading").show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.heading(APP_TITLE);
-                ui.weak("Rust preview");
-                ui.separator();
-                ui.label("Theme");
-                let old = self.preferences.theme.clone();
-                ComboBox::from_id_salt("theme")
-                    .selected_text(theme_label(&self.preferences.theme))
-                    .show_ui(ui, |ui| {
-                        for (value, title) in
-                            [("auto", "Auto"), ("light", "Light"), ("dark", "Dark")]
-                        {
-                            ui.selectable_value(
-                                &mut self.preferences.theme,
-                                value.to_owned(),
-                                title,
-                            );
-                        }
-                    });
-                if old != self.preferences.theme {
-                    ctx.set_theme(theme_preference(&self.preferences.theme));
-                    self.changed_preferences(ctx, false);
-                }
-                if ui
-                    .add_enabled(self.scan.is_none(), Button::new("Credentials…"))
-                    .clicked()
-                {
-                    self.dialog = Some(CredentialDialog::default());
-                }
-            });
-        });
-        egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(egui::Margin::same(14)))
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        section(ui, "INPUT AND API USAGE", |ui| self.input_ui(ui));
-                        ui.add_space(8.0);
-                        section(ui, "SCAN", |ui| {
-                            self.scan_ui(ui);
-                            ui.add_space(2.0);
-                            inset(ui, |ui| {
-                                ui.label(RichText::new("Results").strong());
-                                self.summary_ui(ui);
-                            });
-                            ui.add_space(2.0);
-                            self.controls_ui(ui);
-                        });
-                        ui.add_space(2.0);
-                        ui.weak(concat!("Version ", env!("CARGO_PKG_VERSION")));
-                    });
-            });
-        self.credential_ui(ctx);
+        self.render(ctx);
     }
 }
 
-fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
-    let fill = if ui.visuals().dark_mode {
-        egui::Color32::from_rgb(34, 37, 40)
+impl Finder {
+    fn render(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(egui::Margin::same(14)))
+            .show(ctx, |ui| {
+                self.heading_ui(ui);
+                ui.add_space(7.0);
+
+                // Scroll the details, not the actions. Shrink the scroll area to its
+                // contents when they fit so the footer follows the cards naturally.
+                let footer_height = ACTION_HEIGHT
+                    + ui.text_style_height(&egui::TextStyle::Body)
+                    + 3.0 * ui.spacing().item_spacing.y
+                    + 12.0;
+                let detail_height = (ui.available_height() - footer_height).max(0.0);
+                ui.spacing_mut().scroll.floating = false;
+                egui::ScrollArea::vertical()
+                    .id_salt("finder-details")
+                    .max_height(detail_height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        section(ui, "INPUT AND API USAGE", |ui| self.input_ui(ui));
+                        ui.add_space(5.0);
+                        section(ui, "SCAN", |ui| {
+                            self.scan_ui(ui);
+                            ui.add_space(2.0);
+                            inset(ui, true, |ui| {
+                                ui.label(RichText::new("Results").strong());
+                                self.summary_ui(ui);
+                            });
+                        });
+                    });
+                ui.add_space(6.0);
+                self.controls_ui(ui);
+                ui.weak(concat!("Version ", env!("CARGO_PKG_VERSION")));
+            });
+        self.credential_ui(ctx);
+    }
+
+    fn heading_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(APP_TITLE)
+                    .font(egui::FontId::new(
+                        24.0,
+                        egui::FontFamily::Name(TITLE_FONT.into()),
+                    ))
+                    .strong(),
+            );
+            ui.add_space(8.0);
+            ui.weak("Theme");
+            let mut changed = false;
+            for (value, title) in [("auto", "Auto"), ("light", "Light"), ("dark", "Dark")] {
+                changed |= ui
+                    .radio_value(&mut self.preferences.theme, value.to_owned(), title)
+                    .changed();
+            }
+            if changed {
+                ui.ctx()
+                    .set_theme(theme_preference(&self.preferences.theme));
+                self.changed_preferences(ui.ctx(), false);
+            }
+            ui.add_space(4.0);
+            if ui
+                .add_enabled(self.scan.is_none(), Button::new("Credentials…"))
+                .clicked()
+            {
+                self.dialog = Some(CredentialDialog::default());
+            }
+        });
+    }
+}
+
+fn set_title_font(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let mut title_family = fonts.families[&egui::FontFamily::Proportional].clone();
+    // The Qt original used Segoe UI; use the installed bold face for the
+    // heading rather than packaging a copy of the Windows font.
+    if let Some(bytes) = std::env::var_os("SystemRoot")
+        .and_then(|root| std::fs::read(Path::new(&root).join("Fonts").join("segoeuib.ttf")).ok())
+    {
+        fonts.font_data.insert(
+            TITLE_FONT.into(),
+            Arc::new(egui::FontData::from_owned(bytes)),
+        );
+        title_family.insert(0, TITLE_FONT.into());
+    }
+    fonts
+        .families
+        .insert(egui::FontFamily::Name(TITLE_FONT.into()), title_family);
+    ctx.set_fonts(fonts);
+}
+
+struct Palette {
+    background: Color32,
+    panel: Color32,
+    field: Color32,
+    stat: Color32,
+    line: Color32,
+    text: Color32,
+    muted: Color32,
+    accent_text: Color32,
+}
+
+impl Palette {
+    fn visuals(&self, dark: bool) -> egui::Visuals {
+        let mut visuals = if dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
+        visuals.panel_fill = self.background;
+        visuals.window_fill = self.panel;
+        visuals.window_stroke.color = self.line;
+        visuals.extreme_bg_color = self.field;
+        visuals.text_edit_bg_color = Some(self.field);
+        visuals.faint_bg_color = self.stat;
+        visuals.weak_text_color = Some(self.muted);
+        visuals.selection.bg_fill = ACCENT;
+        visuals.selection.stroke.color = Color32::WHITE;
+        let widgets = &mut visuals.widgets;
+        for (widget, fill) in [
+            (&mut widgets.noninteractive, self.field),
+            (&mut widgets.inactive, self.panel),
+            (&mut widgets.hovered, self.stat),
+            (&mut widgets.active, self.stat),
+            (&mut widgets.open, self.stat),
+        ] {
+            widget.bg_fill = fill;
+            widget.weak_bg_fill = fill;
+            widget.bg_stroke = egui::Stroke::new(1.0_f32, self.line);
+            widget.fg_stroke.color = self.text;
+        }
+        visuals
+    }
+}
+
+fn palette(dark: bool) -> Palette {
+    // The Python Finder's original background, panel, field, and text colors.
+    if dark {
+        Palette {
+            background: Color32::from_rgb(0x12, 0x13, 0x12),
+            panel: Color32::from_rgb(0x1c, 0x1d, 0x1f),
+            field: Color32::from_rgb(0x11, 0x14, 0x11),
+            stat: Color32::from_rgb(0x17, 0x1a, 0x17),
+            line: Color32::from_rgb(0x3a, 0x40, 0x3a),
+            text: Color32::from_rgb(0xf4, 0xf6, 0xf3),
+            muted: Color32::from_rgb(0xae, 0xb8, 0xad),
+            accent_text: Color32::from_rgb(0x55, 0xc6, 0xca),
+        }
     } else {
-        egui::Color32::from_rgb(250, 251, 252)
-    };
+        Palette {
+            background: Color32::from_rgb(0xf5, 0xf7, 0xfa),
+            panel: Color32::WHITE,
+            field: Color32::from_rgb(0xf9, 0xfb, 0xfd),
+            stat: Color32::from_rgb(0xfb, 0xfc, 0xfe),
+            line: Color32::from_rgb(0xd8, 0xde, 0xe8),
+            text: Color32::from_rgb(0x17, 0x20, 0x33),
+            muted: Color32::from_rgb(0x60, 0x70, 0x89),
+            accent_text: Color32::from_rgb(0x00, 0x6f, 0x75),
+        }
+    }
+}
+
+fn accent_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> egui::Response {
+    let colors = palette(ui.visuals().dark_mode);
+    ui.scope(|ui| {
+        let fill = if *checked { ACCENT } else { colors.field };
+        let border = if *checked { ACCENT } else { colors.line };
+        let widgets = &mut ui.visuals_mut().widgets;
+        for widget in [
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+        ] {
+            widget.bg_fill = fill;
+            widget.bg_stroke.color = border;
+            widget.fg_stroke.color = if *checked {
+                Color32::WHITE
+            } else {
+                colors.text
+            };
+        }
+        let response = ui.checkbox(checked, RichText::new(label).color(colors.text));
+        if response.changed() {
+            ui.ctx().request_repaint();
+        }
+        response
+    })
+    .inner
+}
+
+fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
+    let fill = palette(ui.visuals().dark_mode).panel;
     egui::Frame::new()
         .fill(fill)
         .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
@@ -719,14 +879,12 @@ fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) 
         });
 }
 
-fn inset(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
-    let fill = if ui.visuals().dark_mode {
-        egui::Color32::from_rgb(27, 30, 33)
-    } else {
-        egui::Color32::from_rgb(237, 241, 245)
-    };
+fn inset(ui: &mut egui::Ui, results: bool, content: impl FnOnce(&mut egui::Ui)) {
+    let colors = palette(ui.visuals().dark_mode);
+    let fill = if results { colors.field } else { colors.stat };
     egui::Frame::new()
         .fill(fill)
+        .stroke(egui::Stroke::new(1.0_f32, colors.line))
         .corner_radius(6)
         .inner_margin(egui::Margin::symmetric(9, 6))
         .show(ui, |ui| {
@@ -737,8 +895,8 @@ fn inset(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
 }
 
 fn stat(ui: &mut egui::Ui, label: &str, value: String) {
-    inset(ui, |ui| {
-        ui.label(label);
+    inset(ui, false, |ui| {
+        ui.weak(label);
         ui.label(RichText::new(value).size(17.0).strong());
     });
 }
@@ -780,14 +938,6 @@ fn theme_preference(current: &str) -> ThemePreference {
     }
 }
 
-fn theme_label(current: &str) -> &'static str {
-    match current {
-        "light" => "Light",
-        "dark" => "Dark",
-        _ => "Auto",
-    }
-}
-
 fn output_label(format: OutputFormat) -> &'static str {
     match format {
         OutputFormat::Csv => "CSV",
@@ -823,6 +973,111 @@ fn open_path(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn visible_text(
+        output: &egui::FullOutput,
+        screen: egui::Rect,
+        matches: impl Fn(&str) -> bool,
+    ) -> Option<egui::Rect> {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if matches(text.galley.text()) => {
+                let rect = text.visual_bounding_rect();
+                shape
+                    .clip_rect
+                    .intersect(screen)
+                    .contains_rect(rect)
+                    .then_some(rect)
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn completed_scan_actions_and_version_stay_visible_at_minimum_height() {
+        let ctx = egui::Context::default();
+        let mut app = Finder::new(&ctx, true);
+        app.summary = Some(Summary {
+            total_identifiers: 20,
+            found: 9,
+            output_files: vec![
+                format!(r"C:\{}\book_resale_results.csv", "Long folder ".repeat(25)).into(),
+            ],
+            warnings: vec![
+                "The quota warning still needs to be readable after resizing. ".repeat(5),
+            ],
+            quota: book_resale_finder::model::Quota {
+                reset_at: Some("2026-12-19T08:00:00Z".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, MIN_WINDOW_SIZE.into());
+        let mut render = |size, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(size),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.render(ctx),
+            )
+        };
+        // Start with a larger window, then shrink it as in the reported bug.
+        let large =
+            egui::Rect::from_min_size(egui::Pos2::ZERO, screen.size() + egui::vec2(0.0, 150.0));
+        render(large, vec![]);
+        let resized = render(screen, vec![]);
+        let actions = |output: &egui::FullOutput| {
+            [
+                "Run again",
+                "Open result",
+                "Open output folder",
+                concat!("Version ", env!("CARGO_PKG_VERSION")),
+            ]
+            .map(|label| {
+                visible_text(output, screen, |text| text == label)
+                    .unwrap_or_else(|| panic!("{label:?} was missing or clipped at minimum height"))
+            })
+        };
+        let before = actions(&resized);
+        let is_output_path = |text: &str| text.ends_with("book_resale_results.csv");
+        assert!(visible_text(&resized, screen, is_output_path).is_none());
+        render(
+            screen,
+            vec![
+                egui::Event::PointerMoved(screen.center()),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -1000.0),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let scrolled = render(screen, vec![]);
+        assert!(visible_text(&scrolled, screen, is_output_path).is_some());
+        assert_eq!(before, actions(&scrolled));
+    }
+
+    #[test]
+    fn idle_actions_follow_the_content_in_a_tall_window() {
+        let ctx = egui::Context::default();
+        let mut app = Finder::new(&ctx, true);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(740.0, 850.0));
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| app.render(ctx),
+        );
+        let hint = visible_text(&output, screen, |text| {
+            text.starts_with("Results and quota")
+        })
+        .unwrap();
+        let start = visible_text(&output, screen, |text| text == "Start scan").unwrap();
+        assert!(start.top() > hint.bottom());
+        assert!(start.top() - hint.bottom() < 55.0);
+    }
 
     #[test]
     fn call_estimate_explains_the_shared_budget() {
