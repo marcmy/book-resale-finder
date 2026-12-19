@@ -1,6 +1,6 @@
-# Book Resale Finder for Windows (Rust preview)
+# Ebay Deal Finder for Windows (Rust preview)
 
-This is a preview alongside the Python app, not a replacement release. No Python or WebView is required. Download the **BookResaleFinder-Rust-Windows-preview** artifact from the Rust finder preview CI job, extract it, and launch BookResaleFinderRust.exe. Place a copy of your CSV beside the executable or choose it with **Browse**.
+This is a preview alongside the Python app, not a replacement release. No Python or WebView is required. Download the **EbayDealFinder-Rust-Windows-preview** artifact from the Rust finder preview CI job, extract it, and launch EbayDealFinder.exe. Place a copy of your CSV beside the executable or choose it with **Browse**.
 
 The preview uses the same case-insensitive ASIN column, ISBN conversion, keyword fallback, optional shipping lookups, output ordering, and shared eBay Browse quota as the Python finder. CSV, XLSX, and Both continue to use ASIN, TITLE, LOWEST, CONDITION, LISTING. Missing or quota-skipped rows keep their identifier with blank result cells. CSV protects formula-sensitive text; plain values and numeric prices remain spreadsheet-compatible. A quota stop writes partial results; cancellation does not write output.
 

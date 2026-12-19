@@ -127,7 +127,7 @@ fn main() {
         if std::env::args_os().len() == 1 {
             use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
             let text: Vec<_> = format!("{error:#}").encode_utf16().chain([0]).collect();
-            let caption: Vec<_> = "Book Resale Finder".encode_utf16().chain([0]).collect();
+            let caption: Vec<_> = "Ebay Deal Finder".encode_utf16().chain([0]).collect();
             // This handles launch failures only, after the native UI could not open.
             unsafe {
                 MessageBoxW(

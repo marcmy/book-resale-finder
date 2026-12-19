@@ -1,9 +1,9 @@
 [package]
 name = "book-resale-finder"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 edition = "2024"
 publish = false
-description = "Native Windows eBay book price finder"
+description = "Ebay Deal Finder for Windows"
 repository = "https://github.com/marcmy/book-resale-finder"
 
 [dependencies]
@@ -24,6 +24,9 @@ eframe = { version = "0.33", default-features = false, features = ["default_font
 rfd = { version = "0.15", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 [[bin]]
-name = "BookResaleFinderRust"
+name = "EbayDealFinder"
 path = "src/main.rs"

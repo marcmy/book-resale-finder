@@ -25,7 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const APP_TITLE: &str = "Book Resale Finder (Rust Preview)";
+const APP_TITLE: &str = "Ebay Deal Finder";
 
 pub fn run() -> Result<()> {
     run_inner(false)
@@ -38,8 +38,11 @@ pub fn run_smoke() -> Result<()> {
 }
 
 fn run_inner(smoke: bool) -> Result<()> {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/deal-finder.png"))
+        .map_err(|error| anyhow::anyhow!("Could not load the finder icon: {error}"))?;
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(icon)
             .with_inner_size([760.0, 650.0])
             .with_min_inner_size([700.0, 460.0]),
         ..Default::default()
@@ -641,7 +644,7 @@ impl eframe::App for Finder {
         self.tick_scan(ctx);
         egui::TopBottomPanel::top("heading").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.heading("Book Resale Finder");
+                ui.heading(APP_TITLE);
                 ui.weak("Rust preview");
                 ui.separator();
                 ui.label("Theme");
