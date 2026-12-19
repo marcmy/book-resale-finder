@@ -746,6 +746,8 @@ mod tests {
                         Err(e) => panic!("mock did not receive the expected request: {e}"),
                     }
                 };
+                // Winsock inherits the listener's nonblocking mode on accept.
+                socket.set_nonblocking(false).unwrap();
                 socket
                     .set_read_timeout(Some(Duration::from_secs(3)))
                     .unwrap();
