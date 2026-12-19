@@ -1,0 +1,32 @@
+[package]
+name = "book-resale-finder"
+version = "2.0.2"
+edition = "2024"
+publish = false
+description = "Ebay Deal Finder for Windows"
+repository = "https://github.com/marcmy/book-resale-finder"
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+csv = "1"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+rust_xlsxwriter = "0.106"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+tempfile = "3"
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow"] }
+rfd = { version = "0.15", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[[bin]]
+name = "EbayDealFinder"
+path = "src/main.rs"
